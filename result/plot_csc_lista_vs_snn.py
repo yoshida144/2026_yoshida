@@ -1,4 +1,4 @@
-"""Save the CSC-LISTA comparison in the style of the training plots."""
+"""CSC-LISTA と SNN 近似の比較グラフを保存する。"""
 import argparse
 import json
 from itertools import count
@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 RESULT_DIR = Path(__file__).resolve().parent
 
 
+# 既存ファイルを上書きしない名前でグラフを PNG に保存する。
 def save_png(fig, requested):
     path = requested if requested.suffix else requested.with_suffix(".png")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -34,6 +35,7 @@ def save_png(fig, requested):
         return candidate
 
 
+# 評価結果を読み込み、分類精度と推論時間の比較グラフを作る。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metrics", type=Path, default=RESULT_DIR / "json" / "metrics.json",
@@ -47,7 +49,8 @@ def main():
     keys = ("original", "fast")
     accuracy = [100 * metrics["accuracy"][key] for key in keys]
     times = [metrics["forward_seconds"][key] for key in keys]
-    labels = ("Original CSC-LISTA", "SNN-assisted")
+    predictor_label = {"snn": "SNN", "relu": "ReLU"}[metrics.get("predictor_type", "snn")]
+    labels = ("Original CSC-LISTA", f"{predictor_label}-assisted")
     colors = ("tab:blue", "tab:orange")
     images = metrics["test_images"]
     device = metrics["device"].upper()

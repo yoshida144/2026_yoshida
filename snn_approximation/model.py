@@ -10,7 +10,9 @@ from prox_func import on_l2_sphere_softshrink, on_l2_sphere_relu, group_lasso_in
 
 torch.backends.cudnn.benchmark = True
 
+# LISTA の反復更新で入力をスパース符号化する層。
 class LISTALayer(nn.Module):
+    # 辞書フィルタと反復ごとの学習パラメータを初期化する。
     def __init__(self, in_channels, out_channels, kernel_size, stride, T, prox_func_name = "st_on_sphere", method = "group"):
         super().__init__()
         self.in_channels = in_channels
@@ -21,7 +23,6 @@ class LISTALayer(nn.Module):
         
         self.padding = (kernel_size - 1) // 2
         
-        # Initialization
         self.dictionary = nn.Parameter(torch.randn(out_channels, in_channels, kernel_size, kernel_size) * 0.1)
         
         self.etas = nn.Parameter(torch.ones(T) * 0.1)
@@ -57,6 +58,7 @@ class LISTALayer(nn.Module):
             
         self.register_buffer('selective_probability', torch.zeros(out_channels))
 
+    # スパース符号を反復更新し、必要に応じて入力の再構成も返す。
     def forward(self, y, *, return_reconstruction=True, trace=None, predict_penultimate=None, skipped_updates=1):
         batch_size = y.shape[0]
         h, w = y.shape[2], y.shape[3]
@@ -135,6 +137,7 @@ class LISTALayer(nn.Module):
         )
         return x, recon
 
+    # 学習パラメータの下限を設定し、辞書に近接演算を適用する。
     @torch.no_grad()
     def prox_function(self, threshold=0.0):
         lams = self.lams.data
@@ -147,7 +150,9 @@ class LISTALayer(nn.Module):
         
         self.dictionary.data = self.prox_func_dictionary(self.dictionary.data, threshold)
 
+# LISTA 層を重ねて多層のスパース符号を求めるモデル。
 class LISTA_ML_CSC(nn.Module):
+    # 層の設定に従って LISTA 層を順番に組み立てる。
     def __init__(self, input_channels, num_classes, layer_specs, method = "group"):
         super().__init__()
         
@@ -169,6 +174,7 @@ class LISTA_ML_CSC(nn.Module):
             self.layers.append(layer)
             current_in = spec['dim']
 
+    # 各層の符号を次の層に渡し、最終符号と各層の結果を返す。
     def forward(self, images, *, return_reconstructions=True):
         current_input = images
         codes = []
@@ -183,7 +189,9 @@ class LISTA_ML_CSC(nn.Module):
         final_code = codes[-1]
         return final_code, codes, recons
 
+# 多層のスパース表現から画像を分類するモデル。
 class ML_CSC_Image_Classification(nn.Module):
+    # LISTA による特徴抽出器と線形分類器を作る。
     def __init__(self, input_channels, num_classes, layer_specs, method = "group"):
         super().__init__()
         
@@ -191,6 +199,7 @@ class ML_CSC_Image_Classification(nn.Module):
             
         self.final_classifier = nn.Linear(self.feature_extractor.layers[-1].out_channels, num_classes, bias=False)
 
+    # 最終符号を空間方向に最大プーリングし、クラススコアを求める。
     def forward(self, images, *, return_reconstructions=True):
         final_code, codes, recons = self.feature_extractor(
             images, return_reconstructions=return_reconstructions

@@ -18,6 +18,7 @@ sys.path.append(parent_dir)
 from model import ML_CSC_Image_Classification
 from utils import load_config, load_dataset, load_dataset_info
 
+# 画像分類モデルを学習・評価し、重みと学習結果を保存する。
 def train(device, params, model_path=None, save_model_name=None):
     
     DEVICE = device
@@ -53,9 +54,6 @@ def train(device, params, model_path=None, save_model_name=None):
     DATA_MEAN = dataset_info["data_mean"]
     DATA_STD = dataset_info["data_std"]
 
-    # ============================================================
-    # Dataset
-    # ============================================================    
     if TARGET_DATASET == "MNIST":
         train_transform = transforms.Compose([
             transforms.RandomAffine(
@@ -105,9 +103,6 @@ def train(device, params, model_path=None, save_model_name=None):
         num_workers=0
     )
 
-    # ============================================================
-    # Model
-    # ============================================================
     model = ML_CSC_Image_Classification(
         input_channels=INPUT_CHANNELS,
         num_classes=NUM_CLASSES,
@@ -115,7 +110,6 @@ def train(device, params, model_path=None, save_model_name=None):
         method=METHOD
     ).to(DEVICE)
 
-    # --- Load Pre-trained Weights if provided ---
     if model_path is not None:
         if os.path.exists(model_path):
             print(f"Loading pre-trained model from: {model_path}")
@@ -123,9 +117,6 @@ def train(device, params, model_path=None, save_model_name=None):
         else:
             print(f"Warning: Model path {model_path} not found. Starting from scratch.")
 
-    # ============================================================
-    # Optimizer
-    # ============================================================
     param_lams = []
     param_other = []
 
@@ -144,9 +135,6 @@ def train(device, params, model_path=None, save_model_name=None):
 
     criterion_cls = nn.CrossEntropyLoss()
 
-    # ============================================================
-    # Logging buffers
-    # ============================================================
     log = {
         "epoch": [],
         "train_acc": [],
@@ -157,9 +145,6 @@ def train(device, params, model_path=None, save_model_name=None):
         "loss_sparse": [],
     }
 
-    # ============================================================
-    # Training Loop
-    # ============================================================
     print("Start Training...")
 
     for epoch in range(NUM_EPOCHS):
@@ -198,19 +183,13 @@ def train(device, params, model_path=None, save_model_name=None):
                     
                     loss_r += F.mse_loss(recon, images) * N
 
-                # ====================================================
-                # Sparse Penalty (L1 + Group Lasso)
-                # ====================================================
                 loss_s = 0.0
                 loss_g = 0.0
                 for code in codes:
-                    # 1. L1 Norm (Pixel-wise sparsity)
                     # これまで通り。画素ごとのスパース性を要求。
                     l1_term = torch.mean(torch.norm(code, p=1, dim=(1, 2, 3)))
                     
-                    # 2. Group Lasso (Channel-wise L2,1 Norm)
                     # チャンネルごとのエネルギー (B, C) を計算し、その総和をとる
-                    # (B, C, H, W) -> (B, C) -> mean over B, sum over C
                     # ※ dim=(2,3) で空間方向のノルム(L2)をとり、そのあと平均をとる
                     group_energies = torch.norm(code, p=2, dim=(2, 3))
                     group_term = torch.mean(torch.sum(group_energies, dim=1))
@@ -230,7 +209,6 @@ def train(device, params, model_path=None, save_model_name=None):
             
             optimizer.step()
 
-            # Proximal Operator
             for i, layer in enumerate(layers_obj):
                 layer.prox_function(
                     LAMBDA_DICT 
@@ -253,7 +231,6 @@ def train(device, params, model_path=None, save_model_name=None):
                 "ℓ1": f"{loss_s.item():.1e}",
             })
 
-        # Evaluation
         model.eval()
         test_correct = 0
         test_total = 0
@@ -279,7 +256,6 @@ def train(device, params, model_path=None, save_model_name=None):
         )
         print(f"Train Acc: {train_acc:.2f}% | ★ Test Acc: {test_acc:.2f}%")
 
-        # ---- log ----
         log["epoch"].append(epoch + 1)
         log["train_acc"].append(train_acc)
         log["test_acc"].append(test_acc)
@@ -289,12 +265,9 @@ def train(device, params, model_path=None, save_model_name=None):
         log["loss_sparse"].append(epoch_loss_s / len(train_loader))
 
 
-    # ============================================================
-    # Save results
-    # ============================================================
     
     dir_name = datetime.datetime.now().strftime('%Y_%m_%d_%H_%M_%S')
-    save_dir = os.path.join(parent_dir, "models", "teacher_training", dir_name)
+    save_dir = os.path.join(parent_dir, "models", dir_name)
     os.makedirs(save_dir, exist_ok=True)
     
     if save_model_name:
@@ -325,9 +298,6 @@ def train(device, params, model_path=None, save_model_name=None):
     with open(f"{save_dir}/training_log.json", "w") as f:
         json.dump(log, f, indent=2)
 
-    # ============================================================
-    # Plot
-    # ============================================================
     plt.figure()
     plt.plot(log["epoch"], log["train_acc"], label="Train")
     plt.plot(log["epoch"], log["test_acc"], label="Test")

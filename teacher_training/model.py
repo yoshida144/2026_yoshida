@@ -16,7 +16,9 @@ DictionaryProx = Callable[
     torch.Tensor
 ]
 
+# LISTA の反復更新で入力をスパース符号化する層。
 class LISTALayer(nn.Module):
+    # 辞書フィルタと反復ごとの学習パラメータを初期化する。
     def __init__(self, in_channels, out_channels, kernel_size, stride, T, prox_func_name = "st_on_sphere", method = "group"):
         super().__init__()
         self.in_channels = in_channels
@@ -27,7 +29,6 @@ class LISTALayer(nn.Module):
         
         self.padding = (kernel_size - 1) // 2
         
-        # Initialization
         self.dictionary = nn.Parameter(torch.randn(out_channels, in_channels, kernel_size, kernel_size) * 0.1)
         
         self.etas = nn.Parameter(torch.ones(T) * 0.1)
@@ -63,6 +64,7 @@ class LISTALayer(nn.Module):
             
         self.register_buffer('selective_probability', torch.zeros(out_channels))
       
+    # スパース符号を反復更新し、必要に応じて入力の再構成も返す。
     def forward(self, y, *, return_reconstruction=True, trace=None, predict_penultimate=None, skipped_updates=1):
         batch_size = y.shape[0]
         h, w = y.shape[2], y.shape[3]
@@ -141,6 +143,7 @@ class LISTALayer(nn.Module):
         )
         return x, recon
     
+    # 評価時に再構成を行い、チャネルごとの活性化率を集計する。
     def forward_eval(self, y, test_data_size, active_threshold=1e-4):
         x, recon = self.forward(y)
         
@@ -150,6 +153,7 @@ class LISTALayer(nn.Module):
         
         return x, recon
     
+    # 学習パラメータの下限を設定し、辞書に近接演算を適用する。
     @torch.no_grad()
     def prox_function(self, threshold=0.0):
         lams = self.lams.data
@@ -162,7 +166,9 @@ class LISTALayer(nn.Module):
         
         self.dictionary.data = self.prox_func_dictionary(self.dictionary.data, threshold)
         
+# LISTA 層を重ねて多層のスパース符号を求めるモデル。
 class LISTA_ML_CSC(nn.Module):
+    # 層の設定に従って LISTA 層を順番に組み立てる。
     def __init__(self, input_channels, num_classes, layer_specs, method = "group"):
         super().__init__()
         
@@ -184,6 +190,7 @@ class LISTA_ML_CSC(nn.Module):
             self.layers.append(layer)
             current_in = spec['dim']
             
+    # 各層の符号を次の層に渡し、最終符号と各層の結果を返す。
     def forward(self, images, *, return_reconstructions=True):
         current_input = images
         codes = []
@@ -198,6 +205,7 @@ class LISTA_ML_CSC(nn.Module):
         final_code = codes[-1]
         return final_code, codes, recons
     
+    # 各 LISTA 層の活性化率を集計しながら符号化する。
     def forward_eval(self, img, test_data_size):
         current_input = img
         codes = []
@@ -211,6 +219,7 @@ class LISTA_ML_CSC(nn.Module):
         final_code = codes[-1]
         return final_code, codes, recons
     
+    # 指定層の符号を入力側へ順に復号し、画像を再構成する。
     def decode(self, index, images, codes):
         recon = codes[index]
 
@@ -222,7 +231,6 @@ class LISTA_ML_CSC(nn.Module):
             else:
                 target_h, target_w = codes[k-1].shape[2], codes[k-1].shape[3]
             
-            # Detach control
             if k == index:
                 weight = layer.dictionary
             else:
@@ -248,6 +256,7 @@ class LISTA_ML_CSC(nn.Module):
             )
         return recon
     
+    # 指定フィルタの符号だけを使って画像を再構成する。
     def decode_from_selected_filters(self, layer_idx, images, codes, active_indices):
         original_feature = codes[layer_idx].detach().clone()
         filtered_feature = torch.zeros_like(original_feature)
@@ -290,6 +299,7 @@ class LISTA_ML_CSC(nn.Module):
             
         return curr_recon
     
+    # 指定層の辞書を下位層の辞書と合成し、入力画像に対応させる。
     def get_effective_dictionary(self, layer_idx):
         curr_dict = self.layers[layer_idx].dictionary.detach()
         
@@ -308,7 +318,9 @@ class LISTA_ML_CSC(nn.Module):
             
         return curr_dict
     
+# 多層のスパース表現から画像を分類するモデル。
 class ML_CSC_Image_Classification(nn.Module):
+    # LISTA による特徴抽出器と線形分類器を作る。
     def __init__(self, input_channels, num_classes, layer_specs, method = "group"):
         super().__init__()
         
@@ -317,6 +329,7 @@ class ML_CSC_Image_Classification(nn.Module):
         self.final_classifier = nn.Linear(self.feature_extractor.layers[-1].out_channels, num_classes, bias=False)
         #self.final_classifier.weight.data.zero_()
         
+    # 最終符号を空間方向に最大プーリングし、クラススコアを求める。
     def forward(self, images, *, return_reconstructions=True):
         final_code, codes, recons = self.feature_extractor(
             images, return_reconstructions=return_reconstructions
@@ -328,6 +341,7 @@ class ML_CSC_Image_Classification(nn.Module):
         
         return logits, codes, recons
     
+    # 各層の活性化率を集計しながら、クラススコアを求める。
     def forward_eval(self, images, test_data_size):
         final_code, codes, recons = self.feature_extractor.forward_eval(images, test_data_size)
         
@@ -337,12 +351,15 @@ class ML_CSC_Image_Classification(nn.Module):
         
         return logits, codes, recons
     
+    # 特徴抽出器で指定層の符号から画像を再構成する。
     def decode(self, index, images, codes):
         return self.feature_extractor.decode(index, images, codes)
     
+    # 特徴抽出器で指定フィルタの符号だけを使って画像を再構成する。
     def decode_from_selected_filters(self, layer_idx, images, codes, active_indices):
         return self.feature_extractor.decode_from_selected_filters(layer_idx, images, codes, active_indices)
     
+    # 指定層の符号から、その層の入力サイズに合わせて再構成する。
     def decode_single_layer(self, index, code, target_shape):
         layer = self.feature_extractor.layers[index]
         
@@ -369,13 +386,16 @@ class ML_CSC_Image_Classification(nn.Module):
             output_padding=(outpadding_h, outpadding_w)
         )
     
+    # 特徴抽出器から指定層の実効辞書を取得する。
     def get_effective_dictionary(self, layer_idx):
         return self.feature_extractor.get_effective_dictionary(layer_idx)
     
+    # 分類器の重みに要素単位のソフトしきい値処理を施す。
     @torch.no_grad()
     def prox_classifier(self, threshold):
         self.final_classifier.weight.data = F.softshrink(self.final_classifier.weight.data, threshold)
         
+    # 分類器の重みを入力チャネル単位でまとめて縮小する。
     @torch.no_grad()
     def prox_classifier_group(self, threshold):
         norms = torch.norm(self.final_classifier.weight.data, p=2, dim=0)
@@ -385,6 +405,7 @@ class ML_CSC_Image_Classification(nn.Module):
         
         self.final_classifier.weight.data *= scale.unsqueeze(0)
 
+    # 指定フィルタを除き、後続層の入力も調整した分類モデルのコピーを返す。
     def get_pruned_model(self, layer_idx, filter_indices):
         new_model = copy.deepcopy(self)
         target_layer = new_model.feature_extractor.layers[layer_idx]
@@ -434,6 +455,7 @@ class ML_CSC_Image_Classification(nn.Module):
         return new_model
     
     
+    # 特徴抽出器から指定層の実効辞書を取得する。
     def get_effective_dictionary(self, layer_idx):
         return self.feature_extractor.get_effective_dictionary(layer_idx)
     
@@ -443,25 +465,32 @@ class ML_CSC_Reconstruction(nn.Module):
     CSR (Convolutional Sparse Representations) 用のモデル。
     分類器を持たず、画像のスパース符号化と再構成のみを行う。
     """
+    # 画像の再構成に使う多層の LISTA 特徴抽出器を作る。
     def __init__(self, input_channels, layer_specs, method="group"):
         super().__init__()
         self.feature_extractor = LISTA_ML_CSC(input_channels, 0, layer_specs, method=method)
         
+    # 画像を符号化し、各層の符号と再構成を返す。
     def forward(self, images):
         return self.feature_extractor(images)
     
+    # 符号化と再構成を行いながら、各層の活性化率を集計する。
     def forward_eval(self, images, test_data_size):
         return self.feature_extractor.forward_eval(images, test_data_size)
     
+    # 特徴抽出器で指定層の符号から画像を再構成する。
     def decode(self, index, images, codes):
         return self.feature_extractor.decode(index, images, codes)
     
+    # 特徴抽出器から指定層の実効辞書を取得する。
     def get_effective_dictionary(self, layer_idx):
         return self.feature_extractor.get_effective_dictionary(layer_idx) 
     
+    # 単層の再構成を特徴抽出器に委ねる。
     def decode_single_layer(self, index, code, target_shape):
         return self.feature_extractor.decode_single_layer(index, code, target_shape)
     
+    # 指定フィルタの枝刈りを適用した再構成モデルのコピーを作る。
     def get_pruned_model(self, layer_idx, filter_indices):
         new_model = copy.deepcopy(self)
         target_layer = new_model.feature_extractor.layers[layer_idx]

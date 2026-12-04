@@ -1,4 +1,4 @@
-"""SNN-assisted penultimate update for a frozen LISTA classifier."""
+"""学習済みの LISTA 分類器で一部の反復更新を SNN または ReLU で近似する。"""
 import argparse
 import hashlib
 import json
@@ -14,50 +14,35 @@ from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms
 
 from model import ML_CSC_Image_Classification
-from snn_classifier import lif_step
+from predictors import ReLUUpdate, SpikingUpdate
 
 
 SYSTEM_DIR = Path(__file__).resolve().parent
 ROOT = SYSTEM_DIR.parent
 CONFIG_DIR = SYSTEM_DIR / "json"
-DATA_DIR = ROOT / "dataset"
+DATA_DIR = ROOT / "datasets"
 
 
-class SpikingUpdate(nn.Module):
-    """Predict a correction from the current code and the last LISTA displacement."""
-
-    def __init__(self, channels):
-        super().__init__()
-        self.input = nn.Conv2d(2 * channels, 16, 1)
-        self.output = nn.Conv2d(16, channels, 1, bias=False)
-        nn.init.zeros_(self.output.weight)
-        self.scale = nn.Parameter(torch.ones(1, channels, 1, 1))
-        self.register_buffer("code_scale", torch.tensor(1.0))
-
-    def forward(self, previous, current):
-        delta = current - previous
-        normalized = torch.cat((current, delta), dim=1) / self.code_scale
-        drive = self.input(normalized)
-        first, membrane = lif_step(drive, 0.0)
-        second, _ = lif_step(drive, membrane)
-        correction = self.output((first + second) * 0.5) * self.code_scale
-        return (current + self.scale * delta + correction).relu()
+PREDICTOR_TYPES = {"snn": SpikingUpdate, "relu": ReLUUpdate}
 
 
 class AcceleratedLISTA(nn.Module):
-    """Replace selected LISTA updates and retain exact refinement in each layer."""
+    """LISTA の一部の更新を予測器で近似し、各層の最終更新は通常どおり行うモデル。"""
 
-    def __init__(self, model, skipped_updates=1, approximate_layers=None):
+    # 教師モデルを固定し、近似対象の層ごとに指定された予測器を作る。
+    def __init__(self, model, skipped_updates=1, approximate_layers=None, predictor_type="snn"):
         super().__init__()
         self.model = model.requires_grad_(False).eval()
         layers = model.feature_extractor.layers
         self.approximate_layers = tuple(approximate_layers or [len(layers)])
+        predictor_class = PREDICTOR_TYPES[predictor_type]
         self.predictors = nn.ModuleDict({
-            str(number): SpikingUpdate(layers[number - 1].out_channels)
+            str(number): predictor_class(layers[number - 1].out_channels)
             for number in self.approximate_layers
         })
         self.skipped_updates = skipped_updates
 
+    # 指定された層で近似更新を使いながら、画像の最終符号を求める。
     def run_codes(self, images, shortcuts=None):
         layers = self.model.feature_extractor.layers
         for index, layer in enumerate(layers):
@@ -66,13 +51,16 @@ class AcceleratedLISTA(nn.Module):
                                       predict_penultimate=shortcut, skipped_updates=self.skipped_updates)
         return images
 
+    # 最終符号を最大プーリングし、教師モデルの分類器でスコアを求める。
     def logits(self, code):
         return self.model.final_classifier(code.amax(dim=(2, 3)))
 
+    # 予測器で更新を近似し、画像のクラススコアを返す。
     def forward(self, images):
         return self.logits(self.run_codes(images, self.predictors))
 
 
+# 教師モデルの反復履歴から、予測器の入力と学習目標になる符号を集める。
 @torch.no_grad()
 def gather_traces(model, loader, device):
     samples = {name: [] for name in model.predictors}
@@ -90,6 +78,7 @@ def gather_traces(model, loader, device):
     return samples
 
 
+# 教師の符号を再現するように 予測器を学習する。
 def fit(predictor, samples, epochs, device, *, learning_rate, seed, skipped_updates, layer):
     optimizer = torch.optim.AdamW(predictor.parameters(), lr=learning_rate)
     scale = sum(target.square().mean().item() for _, _, target in samples) / len(samples)
@@ -115,11 +104,13 @@ def fit(predictor, samples, epochs, device, *, learning_rate, seed, skipped_upda
         print(f"Layer {layer} predictor epoch {epoch + 1}/{epochs}: scaled MSE {sum(losses)/len(losses):.5f}")
 
 
+# CUDA の処理が終わるまで待ち、計測時刻をそろえる。
 def synchronize(device):
     if device.type == "cuda":
         torch.cuda.synchronize(device)
 
 
+# 元の LISTA と予測器による近似の予測・推論時間を測り、必要に応じて符号誤差も比較する。
 @torch.inference_mode()
 def benchmark(model, loader, device, *, convergence=False, progress=False):
     model.eval()
@@ -132,6 +123,7 @@ def benchmark(model, loader, device, *, convergence=False, progress=False):
     labels = []
     errors = {"short": [], "fast": [], "extrapolation": []}
 
+    # 指定した処理を実行し、実行時間を集計する。
     def timed(name, operation):
         synchronize(device)
         start = perf_counter()
@@ -150,6 +142,7 @@ def benchmark(model, loader, device, *, convergence=False, progress=False):
         codes = {}
         logits = {}
         for name in order:
+            # 計測対象の最終符号とクラススコアを求める。
             def forward():
                 code = operations[name]()
                 return code, model.logits(code)
@@ -177,11 +170,13 @@ def benchmark(model, loader, device, *, convergence=False, progress=False):
             {name: torch.cat(values).mean().item() for name, values in errors.items() if values})
 
 
-def reserve_output_paths(metrics_dir, weights_dir):
+# 重複しない評価結果とモデル重みの保存先を予約する。
+def reserve_output_paths(metrics_dir, weights_dir, predictor_type="snn"):
     metrics_dir.mkdir(parents=True, exist_ok=True)
     used = []
+    weight_stem = f"{predictor_type}_update"
     for directory, pattern in ((metrics_dir, r"metrics([0-9]*)[.](json|pending)"),
-                               (weights_dir, r"snn_update([0-9]*)[.]pth")):
+                               (weights_dir, rf"{weight_stem}([0-9]*)[.]pth")):
         if directory.is_dir():
             for path in directory.iterdir():
                 match = re.fullmatch(pattern, path.name)
@@ -190,7 +185,7 @@ def reserve_output_paths(metrics_dir, weights_dir):
     for number in count(max(used, default=0) + 1):
         suffix = "" if number == 1 else str(number)
         metrics_path = metrics_dir / f"metrics{suffix}.json"
-        weights_path = weights_dir / f"snn_update{suffix}.pth"
+        weights_path = weights_dir / f"{weight_stem}{suffix}.pth"
         reservation = metrics_path.with_suffix(".pending")
         try:
             reservation.touch(exist_ok=False)
@@ -201,6 +196,7 @@ def reserve_output_paths(metrics_dir, weights_dir):
         reservation.unlink()
 
 
+# 設定に従って予測器を学習または読み込み、評価結果を保存する。
 def main():
     common = json.loads((CONFIG_DIR / "model_config.json").read_text(encoding="utf-8"))
     training_config = json.loads((CONFIG_DIR / "snn_training_config.json").read_text(encoding="utf-8"))
@@ -208,7 +204,7 @@ def main():
     seed = common["seed"]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="Save results and newly trained weights to a custom directory")
-    parser.add_argument("--checkpoint", type=Path, help="Evaluate a trained SNN update without refitting it")
+    parser.add_argument("--checkpoint", type=Path, help="Evaluate a trained predictor without refitting it")
     parser.add_argument("--fit-images", type=int, default=training_config["fit_images"])
     parser.add_argument("--test-images", type=int, default=evaluation["test_images"])
     parser.add_argument("--skipped-updates", type=int, choices=(1, 2), default=common["skipped_updates"])
@@ -217,6 +213,9 @@ def main():
     parser.add_argument("--epochs", type=int, default=training_config["epochs"])
     parser.add_argument("--threads", type=int, default=common["threads"])
     args = parser.parse_args()
+    predictor_type = common.get("predictor_type", "snn")
+    if not isinstance(predictor_type, str) or predictor_type not in PREDICTOR_TYPES:
+        parser.error('predictor_type in model_config.json must be "snn" or "relu"')
     if min(args.fit_images, args.test_images, args.epochs, args.threads) < 1:
         parser.error("Image, epoch and thread counts must be positive")
     if args.skipped_updates not in (1, 2):
@@ -252,6 +251,9 @@ def main():
     weights = None
     if args.checkpoint:
         weights = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+        saved_type = weights.get("predictor_type", "snn")
+        if saved_type != predictor_type:
+            parser.error(f"Checkpoint predictor type is {saved_type!r}, but model_config.json selects {predictor_type!r}")
         if weights["teacher_sha256"] != teacher_hash:
             parser.error("The accelerator was trained with different LISTA weights")
         if weights.get("skipped_updates", 1) != args.skipped_updates:
@@ -267,7 +269,7 @@ def main():
         parser.error("Approximate layers must be distinct, valid 1-based layer numbers")
     if any(args.skipped_updates > layers[number - 1].T - 2 for number in approximate_layers):
         parser.error("Each approximated layer needs at least one exact update before and after the shortcut")
-    model = AcceleratedLISTA(teacher, args.skipped_updates, approximate_layers).to(
+    model = AcceleratedLISTA(teacher, args.skipped_updates, approximate_layers, predictor_type).to(
         device=device, memory_format=torch.channels_last
     )
     model.eval()
@@ -281,13 +283,14 @@ def main():
         else:
             model.predictors[str(len(layers))].load_state_dict(weights["predictor"])
     else:
-        print(f"Collecting {args.fit_images} frozen LISTA traces on {device}")
+        print(f"Collecting {args.fit_images} frozen LISTA traces for the {predictor_type} predictor on {device}")
         samples = gather_traces(model, fit_loader, device)
         for layer, predictor in model.predictors.items():
             fit(predictor, samples.pop(layer), args.epochs, device,
                 learning_rate=training_config["learning_rate"], seed=seed,
                 skipped_updates=args.skipped_updates, layer=layer)
-    report = {"device": device.type, "threads": args.threads, "seed": seed,
+    report = {"predictor_type": predictor_type, "teacher_sha256": teacher_hash,
+              "device": device.type, "threads": args.threads, "seed": seed,
               "fit_images": args.fit_images,
               "test_images": args.test_images, "epochs": args.epochs,
               "test_batch_size": evaluation["batch_size"],
@@ -296,16 +299,19 @@ def main():
               "skipped_updates_per_layer": args.skipped_updates,
               "fast_updates": sum(layer.T for layer in layers) - args.skipped_updates * len(approximate_layers)}
     metrics_dir = args.output or ROOT / "result" / "json"
-    weights_dir = args.output or ROOT / "models" / "snn_approximation"
-    metrics_path, weights_path, reservation = reserve_output_paths(metrics_dir, weights_dir)
+    weights_dir = args.output or ROOT / "models" / {"snn": "SNN", "relu": "ReLU"}[predictor_type]
+    metrics_path, weights_path, reservation = reserve_output_paths(metrics_dir, weights_dir, predictor_type)
     if args.checkpoint is None:
         weights_path.parent.mkdir(parents=True, exist_ok=True)
         with weights_path.open("xb") as checkpoint:
-            torch.save({"predictors": model.predictors.state_dict(),
+            torch.save({"predictor_type": predictor_type,
+                        "predictors": model.predictors.state_dict(),
                         "approximate_layers": list(approximate_layers),
                         "teacher_sha256": teacher_hash, "skipped_updates": args.skipped_updates}, checkpoint)
-        print(f"Saved SNN weights: {weights_path}")
-    report["snn_checkpoint"] = str((args.checkpoint or weights_path).resolve())
+        print(f"Saved {predictor_type} weights: {weights_path}")
+    report["predictor_checkpoint"] = str((args.checkpoint or weights_path).resolve())
+    if predictor_type == "snn":
+        report["snn_checkpoint"] = report["predictor_checkpoint"]
     print(f"Benchmarking {args.test_images} test images")
     preds, labels, times, errors = benchmark(
         model, test_loader, device, convergence=not args.skip_ablation, progress=True
