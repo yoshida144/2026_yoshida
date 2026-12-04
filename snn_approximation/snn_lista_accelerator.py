@@ -91,8 +91,8 @@ def fit(predictor, samples, epochs, device, *, learning_rate, seed, skipped_upda
         )
         threshold = predictor.log_firing_threshold
         parameters = [
-            {"params": [parameter for parameter in parameters if parameter is not threshold and parameter is not predictor.decay_logit]},
-            {"params": [threshold, predictor.decay_logit], "weight_decay": 0.0},
+            {"params": [parameter for parameter in parameters if parameter is not threshold]},
+            {"params": [threshold], "weight_decay": 0.0},
         ]
         print(f"Layer {layer} initial SNN firing threshold: {predictor.firing_threshold.item():.6g}")
     optimizer = torch.optim.AdamW(parameters, lr=learning_rate)

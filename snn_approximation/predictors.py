@@ -46,7 +46,7 @@ class SpikingUpdate(CodeUpdate):
     def __init__(self, channels):
         super().__init__(channels)
         self.log_firing_threshold = nn.Parameter(torch.zeros(()))
-        self.decay_logit = nn.Parameter(torch.logit(torch.tensor(0.75)))
+        self.register_buffer("membrane_decay", torch.tensor(0.75))
         self.register_load_state_dict_pre_hook(self.restore_legacy_threshold)
 
     # 閾値を持たない旧形式の重みは当時の固定値 1.0 で読み込む。
@@ -55,12 +55,11 @@ class SpikingUpdate(CodeUpdate):
         key = prefix + "log_firing_threshold"
         state_dict.setdefault(key, torch.zeros_like(module.log_firing_threshold))
 
-        state_dict.setdefault(prefix + "decay_logit", torch.logit(torch.full_like(module.decay_logit, 0.75)))
-
-    # 前ステップの膜電位を保持する割合を求める。
-    @property
-    def membrane_decay(self):
-        return self.decay_logit.sigmoid()
+        old_decay = state_dict.pop(prefix + "decay_logit", None)
+        state_dict.setdefault(
+            prefix + "membrane_decay",
+            old_decay.sigmoid() if old_decay is not None else torch.full_like(module.membrane_decay, 0.75),
+        )
 
     # 閾値を正の値に保つ。
     @property
