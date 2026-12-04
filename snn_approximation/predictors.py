@@ -30,18 +30,61 @@ class CodeUpdate(nn.Module):
     # 中間層の活性化を使って残差を求め、補正後の符号を返す。
     def forward(self, previous, current):
         delta = current - previous
-        normalized = torch.cat((current, delta), dim=1) / self.code_scale
-        drive = self.input(normalized)
+        drive = self.input_drive(current, delta)
         correction = self.output(self.activate(drive)) * self.code_scale
         return (current + self.scale * delta + correction).relu()
+
+    # 符号と更新量を正規化して中間層への入力電流を求める。
+    def input_drive(self, current, delta):
+        normalized = torch.cat((current, delta), dim=1) / self.code_scale
+        return self.input(normalized)
 
 
 # LIF ニューロンを使って中間層を活性化する予測器。
 class SpikingUpdate(CodeUpdate):
-    # 2 ステップ分の発火を平均する。
+    # 予測器ごとに全ニューロンで共有する発火閾値を用意する。
+    def __init__(self, channels):
+        super().__init__(channels)
+        self.log_firing_threshold = nn.Parameter(torch.zeros(()))
+        self.decay_logit = nn.Parameter(torch.logit(torch.tensor(0.75)))
+        self.register_load_state_dict_pre_hook(self.restore_legacy_threshold)
+
+    # 閾値を持たない旧形式の重みは当時の固定値 1.0 で読み込む。
+    @staticmethod
+    def restore_legacy_threshold(module, state_dict, prefix, *_):
+        key = prefix + "log_firing_threshold"
+        state_dict.setdefault(key, torch.zeros_like(module.log_firing_threshold))
+
+        state_dict.setdefault(prefix + "decay_logit", torch.logit(torch.full_like(module.decay_logit, 0.75)))
+
+    # 前ステップの膜電位を保持する割合を求める。
+    @property
+    def membrane_decay(self):
+        return self.decay_logit.sigmoid()
+
+    # 閾値を正の値に保つ。
+    @property
+    def firing_threshold(self):
+        return self.log_firing_threshold.exp()
+
+    # 学習の開始時から発火できるよう、代表バッチの入力電流で閾値を初期化する。
+    @torch.no_grad()
+    def initialize_firing_threshold(self, previous, current):
+        drive = self.input_drive(current, current - previous)
+        positive_drive = drive[drive > 0]
+        if positive_drive.numel():
+            threshold = positive_drive.median()
+        else:
+            threshold = drive.new_tensor(0.005)
+            self.input.bias.add_(2 * threshold - drive.max())
+        self.log_firing_threshold.copy_(threshold.log())
+
+    # 学習可能な閾値を使って 2 ステップ分の発火を平均する。
     def activate(self, drive):
-        first, membrane = lif_step(drive, 0.0)
-        second, _ = lif_step(drive, membrane)
+        threshold = self.firing_threshold
+        decay = self.membrane_decay
+        first, membrane = lif_step(drive, 0.0, threshold=threshold, decay=decay)
+        second, _ = lif_step(drive, membrane, threshold=threshold, decay=decay)
         return (first + second) * 0.5
 
 

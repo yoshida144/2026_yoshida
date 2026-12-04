@@ -80,9 +80,22 @@ def gather_traces(model, loader, device):
 
 # 教師の符号を再現するように 予測器を学習する。
 def fit(predictor, samples, epochs, device, *, learning_rate, seed, skipped_updates, layer):
-    optimizer = torch.optim.AdamW(predictor.parameters(), lr=learning_rate)
+    parameters = predictor.parameters()
     scale = sum(target.square().mean().item() for _, _, target in samples) / len(samples)
     predictor.code_scale.fill_(max(scale ** 0.5, 0.001))
+    if isinstance(predictor, SpikingUpdate):
+        previous, current, _ = samples[0]
+        predictor.initialize_firing_threshold(
+            previous.to(device, memory_format=torch.channels_last),
+            current.to(device, memory_format=torch.channels_last),
+        )
+        threshold = predictor.log_firing_threshold
+        parameters = [
+            {"params": [parameter for parameter in parameters if parameter is not threshold and parameter is not predictor.decay_logit]},
+            {"params": [threshold, predictor.decay_logit], "weight_decay": 0.0},
+        ]
+        print(f"Layer {layer} initial SNN firing threshold: {predictor.firing_threshold.item():.6g}")
+    optimizer = torch.optim.AdamW(parameters, lr=learning_rate)
     if skipped_updates == 2:
         cross = sum((current * target).sum(dim=(0, 2, 3))
                     for _, current, target in samples)
@@ -102,6 +115,8 @@ def fit(predictor, samples, epochs, device, *, learning_rate, seed, skipped_upda
             optimizer.step()
             losses.append(loss.item())
         print(f"Layer {layer} predictor epoch {epoch + 1}/{epochs}: scaled MSE {sum(losses)/len(losses):.5f}")
+    if isinstance(predictor, SpikingUpdate):
+        print(f"Layer {layer} learned SNN firing threshold: {predictor.firing_threshold.item():.6g}")
 
 
 # CUDA の処理が終わるまで待ち、計測時刻をそろえる。
@@ -298,6 +313,13 @@ def main():
               "approximate_layers": list(approximate_layers),
               "skipped_updates_per_layer": args.skipped_updates,
               "fast_updates": sum(layer.T for layer in layers) - args.skipped_updates * len(approximate_layers)}
+    if predictor_type == "snn":
+        report["snn_membrane_decay"] = {
+            layer: predictor.membrane_decay.item() for layer, predictor in model.predictors.items()
+        }
+        report["snn_firing_thresholds"] = {
+            layer: predictor.firing_threshold.item() for layer, predictor in model.predictors.items()
+        }
     metrics_dir = args.output or ROOT / "result" / "json"
     weights_dir = args.output or ROOT / "models" / {"snn": "SNN", "relu": "ReLU"}[predictor_type]
     metrics_path, weights_path, reservation = reserve_output_paths(metrics_dir, weights_dir, predictor_type)

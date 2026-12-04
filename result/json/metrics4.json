@@ -1,0 +1,40 @@
+{
+  "predictor_type": "snn",
+  "teacher_sha256": "deec8749f8bf7ae7a4a7cbe5ac09bb7e971c7a4d7e8ebe7ac9f5a514d434f78e",
+  "device": "cuda",
+  "threads": 6,
+  "seed": 42,
+  "fit_images": 384,
+  "test_images": 10000,
+  "epochs": 8,
+  "test_batch_size": 16,
+  "original_updates": 12,
+  "approximate_layers": [
+    3
+  ],
+  "skipped_updates_per_layer": 2,
+  "fast_updates": 10,
+  "predictor_checkpoint": "/home/kuroki-lab/\u30c7\u30b9\u30af\u30c8\u30c3\u30d7/2026_yoshida/models/SNN/snn_update4.pth",
+  "snn_checkpoint": "/home/kuroki-lab/\u30c7\u30b9\u30af\u30c8\u30c3\u30d7/2026_yoshida/models/SNN/snn_update4.pth",
+  "fast_accuracy_delta": -0.13760000467300415,
+  "fast_accuracy_delta_approx_95_ci": [
+    -0.14702614506483078,
+    -0.12817386428117752
+  ],
+  "accuracy": {
+    "original": 0.7495999932289124,
+    "fast": 0.6119999885559082,
+    "short": 0.6115999817848206,
+    "extrapolation": 0.6116999983787537
+  },
+  "forward_seconds": {
+    "original": 11.066663882811554,
+    "fast": 6.8041067611047765
+  },
+  "fast_speedup": 1.626468289132881,
+  "relative_code_l2_error": {
+    "short": 2.391972064971924,
+    "fast": 2.386569023132324,
+    "extrapolation": 2.3908209800720215
+  }
+}

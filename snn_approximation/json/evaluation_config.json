@@ -1,5 +1,5 @@
 {
-  "test_images": 1024,
+  "test_images": 10000,
   "batch_size": 16,
   "skip_ablation": false
 }

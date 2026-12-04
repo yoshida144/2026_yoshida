@@ -38,9 +38,9 @@ def save_png(fig, requested):
 # 評価結果を読み込み、分類精度と推論時間の比較グラフを作る。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--metrics", type=Path, default=RESULT_DIR / "json" / "metrics.json",
+    parser.add_argument("--metrics", type=Path, default=RESULT_DIR / "json" / "metrics6.json",
                         help="Pick a specific metrics JSON")
-    parser.add_argument("--output", type=Path, default=RESULT_DIR / "csc_lista_vs_snn.png")
+    parser.add_argument("--output", type=Path, default=RESULT_DIR / "csc_lista_vs_proposed_method.png")
     parser.add_argument("--smoke-test", action="store_true", help="Label a small verification run")
     args = parser.parse_args()
     print(f"Reading metrics: {args.metrics}")
