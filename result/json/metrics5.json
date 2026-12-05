@@ -1,6 +1,6 @@
 {
-  "predictor_type": "snn",
-  "teacher_sha256": "deec8749f8bf7ae7a4a7cbe5ac09bb7e971c7a4d7e8ebe7ac9f5a514d434f78e",
+  "predictor_type": "relu",
+  "teacher_sha256": "4c2f36b1bfde9cf4d9b7fe0cae5f95a286c6ebc517b05ae57afd8bc5213456cb",
   "device": "cuda",
   "threads": 6,
   "seed": 42,
@@ -14,30 +14,26 @@
   ],
   "skipped_updates_per_layer": 2,
   "fast_updates": 10,
-  "snn_firing_thresholds": {
-    "3": 0.006480256095528603
-  },
-  "predictor_checkpoint": "/home/kuroki-lab/\u30c7\u30b9\u30af\u30c8\u30c3\u30d7/2026_yoshida/models/SNN/snn_update5.pth",
-  "snn_checkpoint": "/home/kuroki-lab/\u30c7\u30b9\u30af\u30c8\u30c3\u30d7/2026_yoshida/models/SNN/snn_update5.pth",
-  "fast_accuracy_delta": -0.06430000066757202,
+  "predictor_checkpoint": "/home/kuroki-lab/\u30c7\u30b9\u30af\u30c8\u30c3\u30d7/2026_yoshida/models/ReLU/relu_update5.pth",
+  "fast_accuracy_delta": -0.001500000013038516,
   "fast_accuracy_delta_approx_95_ci": [
-    -0.07239037508964538,
-    -0.056209626245498655
+    -0.004032834268733859,
+    0.0010328342426568272
   ],
   "accuracy": {
-    "original": 0.7495999932289124,
-    "fast": 0.6852999925613403,
-    "short": 0.6115999817848206,
-    "extrapolation": 0.6116999983787537
+    "original": 0.6898000240325928,
+    "fast": 0.6883000135421753,
+    "short": 0.1242000013589859,
+    "extrapolation": 0.07440000027418137
   },
   "forward_seconds": {
-    "original": 11.092333195760148,
-    "fast": 6.814759968066937
+    "original": 11.14137574651977,
+    "fast": 6.821079453249695
   },
-  "fast_speedup": 1.6276924275744638,
+  "fast_speedup": 1.6333742808422798,
   "relative_code_l2_error": {
-    "short": 2.391972064971924,
-    "fast": 1.5044841766357422,
-    "extrapolation": 2.3908212184906006
+    "short": 0.5848820805549622,
+    "fast": 0.12209352105855942,
+    "extrapolation": 0.9359868168830872
   }
 }

@@ -79,7 +79,7 @@ def gather_traces(model, loader, device):
 
 
 # 教師の符号を再現するように 予測器を学習する。
-def fit(predictor, samples, epochs, device, *, learning_rate, seed, skipped_updates, layer):
+def fit(predictor, samples, epochs, device, *, learning_rate, skipped_updates, layer):
     parameters = predictor.parameters()
     scale = sum(target.square().mean().item() for _, _, target in samples) / len(samples)
     predictor.code_scale.fill_(max(scale ** 0.5, 0.001))
@@ -103,11 +103,10 @@ def fit(predictor, samples, epochs, device, *, learning_rate, seed, skipped_upda
         with torch.no_grad():
             gain = cross / energy.clamp_min(1e-8)
             predictor.scale.copy_((gain - 1.0).reshape(1, -1, 1, 1))
-    shuffle = torch.Generator().manual_seed(seed)
     for epoch in range(epochs):
         losses = []
-        for index in torch.randperm(len(samples), generator=shuffle).tolist():
-            previous, current, target = (x.to(device, memory_format=torch.channels_last) for x in samples[index])
+        for batch in samples:
+            previous, current, target = (x.to(device, memory_format=torch.channels_last) for x in batch)
             optimizer.zero_grad(set_to_none=True)
             predicted = predictor(previous, current)
             loss = F.mse_loss(predicted / predictor.code_scale, target / predictor.code_scale)
@@ -216,7 +215,6 @@ def main():
     common = json.loads((CONFIG_DIR / "model_config.json").read_text(encoding="utf-8"))
     training_config = json.loads((CONFIG_DIR / "snn_training_config.json").read_text(encoding="utf-8"))
     evaluation = json.loads((CONFIG_DIR / "evaluation_config.json").read_text(encoding="utf-8"))
-    seed = common["seed"]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="Save results and newly trained weights to a custom directory")
     parser.add_argument("--checkpoint", type=Path, help="Evaluate a trained predictor without refitting it")
@@ -242,7 +240,6 @@ def main():
     if common["target_dataset"] != "CIFAR10":
         parser.error("This accelerator supports CIFAR10")
     torch.set_num_threads(args.threads)
-    torch.manual_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     base = ROOT / common["teacher_directory"]
     config = json.loads((base / "config.json").read_text(encoding="utf-8"))
@@ -252,10 +249,9 @@ def main():
     test = datasets.CIFAR10(DATA_DIR, train=False, transform=transform)
     if args.fit_images > len(training) or args.test_images > len(test):
         parser.error("Selection exceeds the official split size")
-    generator = torch.Generator().manual_seed(seed)
-    train_ids = torch.randperm(len(training), generator=generator).tolist()
-    test_ids = torch.randperm(len(test), generator=generator).tolist()[:args.test_images]
-    fit_loader = DataLoader(Subset(training, train_ids[:args.fit_images]), batch_size=training_config["batch_size"])
+    train_ids = range(args.fit_images)
+    test_ids = range(args.test_images)
+    fit_loader = DataLoader(Subset(training, train_ids), batch_size=training_config["batch_size"])
     test_loader = DataLoader(Subset(test, test_ids), batch_size=evaluation["batch_size"])
     teacher = ML_CSC_Image_Classification(
         info["input_channels"], info["num_classes"], config["layer_specs"], method=config["method"]
@@ -302,10 +298,10 @@ def main():
         samples = gather_traces(model, fit_loader, device)
         for layer, predictor in model.predictors.items():
             fit(predictor, samples.pop(layer), args.epochs, device,
-                learning_rate=training_config["learning_rate"], seed=seed,
+                learning_rate=training_config["learning_rate"],
                 skipped_updates=args.skipped_updates, layer=layer)
     report = {"predictor_type": predictor_type, "teacher_sha256": teacher_hash,
-              "device": device.type, "threads": args.threads, "seed": seed,
+              "device": device.type, "threads": args.threads,
               "fit_images": args.fit_images,
               "test_images": args.test_images, "epochs": args.epochs,
               "test_batch_size": evaluation["batch_size"],

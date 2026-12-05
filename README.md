@@ -28,7 +28,13 @@ requirements.txt      すべてのPythonコードの依存パッケージ
 & '.\.venv\Scripts\python.exe' -m pip install -r requirements.txt
 ```
 
-別のPCでは、プロジェクトのファイルをコピーしてから Python 3.14 で新しい `.venv` を作り、同じコマンドで依存パッケージを入れてください。
+Linux では、プロジェクト直下で次のコマンドを実行します。
+
+```bash
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+別のPCでは、プロジェクトのファイルをコピーしてから Python 3.14 で新しい `.venv` を作り、OSに合ったコマンドで依存パッケージを入れてください。
 
 ## 1. 元のCSC-LISTAを学習
 
@@ -42,9 +48,9 @@ requirements.txt      すべてのPythonコードの依存パッケージ
 
 ## 2. SNN・ReLU 予測器の学習と比較
 
-`snn_approximation/json/model_config.json` の `"predictor_type": "snn"` を `"predictor_type": "relu"` に変更すると、ReLU 予測器に切り替わります。現在の設定は第3層の末尾から2番目の符号を予測して2回分の反復を置き換え、最後の1回は通常の LISTA 更新を実行します。
+`snn_approximation/json/model_config.json` の `predictor_type` に、snnTorch を使う場合は `"snn"`、ReLU を使う場合は `"relu"` を指定します。現在の設定は第3層の末尾から2番目の符号を予測して2回分の反復を置き換え、最後の1回は通常の LISTA 更新を実行します。
 
-両予測器は、現在の符号と直前の更新量を入力とし、同じ幅の `1×1` 畳み込みと残差補正を使います。中間層の活性化には、SNN で2ステップの LIF 発火の平均を、ReLU で連続値の ReLU 出力を使います。教師、近似する層、更新回数、乱数シード、学習・評価条件をそろえ、`predictor_type` だけを変えて各予測器を学習します。
+両予測器は、現在の符号と直前の更新量を入力とし、同じ幅の `1×1` 畳み込みと残差補正を使います。中間層の活性化には、SNN で snnTorch の `Leaky` による2ステップの発火の平均を、ReLU で連続値の ReLU 出力を使います。SNN の実行には `snntorch` が必要です。教師には同じ設定ファイルの `teacher_directory` で指定した学習済みモデルを使います。学習画像と評価画像はそれぞれ公式データセットの先頭から順に使い、学習中もバッチを並べ替えません。
 
 SNN の発火閾値は予測器が入る層ごとに1つ持ちます。新規学習時は学習データの先頭バッチから初期値を求め、他の重みと一緒に最適化します。学習した閾値は重みファイルに含まれ、評価 JSON では `snn_firing_thresholds` に記録されます。閾値を持たない旧チェックポイントは当時の固定値 `1.0` で評価できます。
 
@@ -87,7 +93,6 @@ SNN の発火閾値は予測器が入る層ごとに1つ持ちます。新規学
 | `predictor_type` | `"snn"` は LIF 発火を使う予測器、`"relu"` は ReLU を使う予測器。省略時は `"snn"`。 |
 | `target_dataset` | 評価対象のデータセット。予測器の学習・評価は現在 `"CIFAR10"` に対応。 |
 | `teacher_directory` | 教師の `model.pth` と `config.json` が入ったフォルダー。相対パスはプロジェクト直下を基準とする。 |
-| `seed` | 重みの初期化、学習・評価画像の抽出、学習バッチの並べ替えに使う乱数シード。 |
 | `threads` | PyTorch の CPU スレッド数。`--threads` で上書きできる。 |
 | `skipped_updates` | 対象層ごとに近似で置き換える LISTA 更新回数。指定できる値は `1` または `2`。`--skipped-updates` で上書きできる。 |
 | `approximate_layers` | 近似を使う層の番号の一覧。最初の層は `1`。`--approximate-layers` で上書きでき、チェックポイント評価時は保存された層が使われる。 |

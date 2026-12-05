@@ -1,6 +1,6 @@
 {
   "predictor_type": "snn",
-  "teacher_sha256": "deec8749f8bf7ae7a4a7cbe5ac09bb7e971c7a4d7e8ebe7ac9f5a514d434f78e",
+  "teacher_sha256": "4c2f36b1bfde9cf4d9b7fe0cae5f95a286c6ebc517b05ae57afd8bc5213456cb",
   "device": "cuda",
   "threads": 6,
   "seed": 42,
@@ -14,27 +14,33 @@
   ],
   "skipped_updates_per_layer": 2,
   "fast_updates": 10,
+  "snn_membrane_decay": {
+    "3": 0.75
+  },
+  "snn_firing_thresholds": {
+    "3": 0.2880294919013977
+  },
   "predictor_checkpoint": "/home/kuroki-lab/\u30c7\u30b9\u30af\u30c8\u30c3\u30d7/2026_yoshida/models/SNN/snn_update4.pth",
   "snn_checkpoint": "/home/kuroki-lab/\u30c7\u30b9\u30af\u30c8\u30c3\u30d7/2026_yoshida/models/SNN/snn_update4.pth",
-  "fast_accuracy_delta": -0.13760000467300415,
+  "fast_accuracy_delta": -0.003100000089034438,
   "fast_accuracy_delta_approx_95_ci": [
-    -0.14702614506483078,
-    -0.12817386428117752
+    -0.00566244045458734,
+    -0.0005375597234815359
   ],
   "accuracy": {
-    "original": 0.7495999932289124,
-    "fast": 0.6119999885559082,
-    "short": 0.6115999817848206,
-    "extrapolation": 0.6116999983787537
+    "original": 0.6898000240325928,
+    "fast": 0.6866999864578247,
+    "short": 0.1242000013589859,
+    "extrapolation": 0.07440000027418137
   },
   "forward_seconds": {
-    "original": 11.066663882811554,
-    "fast": 6.8041067611047765
+    "original": 11.090423104906222,
+    "fast": 6.817045541392872
   },
-  "fast_speedup": 1.626468289132881,
+  "fast_speedup": 1.6268665124159059,
   "relative_code_l2_error": {
-    "short": 2.391972064971924,
-    "fast": 2.386569023132324,
-    "extrapolation": 2.3908209800720215
+    "short": 0.5848821997642517,
+    "fast": 0.11558420211076736,
+    "extrapolation": 0.9359868168830872
   }
 }

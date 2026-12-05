@@ -1,8 +1,7 @@
 {
   "predictor_type": "snn",
   "target_dataset": "CIFAR10",
-  "teacher_directory": "models/2026_11_26_15_37_12",
-  "seed": 42,
+  "teacher_directory": "models/2026_12_05_14_11_01",
   "threads": 6,
   "skipped_updates": 2,
   "approximate_layers": [

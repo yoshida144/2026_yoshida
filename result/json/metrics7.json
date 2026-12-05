@@ -1,0 +1,38 @@
+{
+  "predictor_type": "relu",
+  "teacher_sha256": "80e9e723d56beddbe5500357f484fe7c0a4a16195cc3ecf820bdac74ca043036",
+  "device": "cuda",
+  "threads": 6,
+  "fit_images": 384,
+  "test_images": 10000,
+  "epochs": 8,
+  "test_batch_size": 16,
+  "original_updates": 12,
+  "approximate_layers": [
+    3
+  ],
+  "skipped_updates_per_layer": 2,
+  "fast_updates": 10,
+  "predictor_checkpoint": "/home/kuroki-lab/\u30c7\u30b9\u30af\u30c8\u30c3\u30d7/2026_yoshida/models/ReLU/relu_update7.pth",
+  "fast_accuracy_delta": 9.999999747378752e-05,
+  "fast_accuracy_delta_approx_95_ci": [
+    -0.00229260368301766,
+    0.002492603677965235
+  ],
+  "accuracy": {
+    "original": 0.7623999714851379,
+    "fast": 0.762499988079071,
+    "short": 0.24240000545978546,
+    "extrapolation": 0.11029999703168869
+  },
+  "forward_seconds": {
+    "original": 11.139354692073539,
+    "fast": 6.827078222238924
+  },
+  "fast_speedup": 1.6316430439873315,
+  "relative_code_l2_error": {
+    "short": 0.7011523246765137,
+    "fast": 0.14058806002140045,
+    "extrapolation": 0.9433725476264954
+  }
+}
